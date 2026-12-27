@@ -14,6 +14,7 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
+  threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
@@ -61,7 +62,7 @@ it("starting without a project moves focus to the newly mounted No project trigg
     expect(trigger?.textContent).toBe("No project");
     expect(document.activeElement).toBe(trigger);
   });
-  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
+  await expect.element(page.getByRole("combobox", { name: "No project" }).last()).toHaveFocus();
 });
 
 it("lays a right-to-left project name out right to left in the project tooltip", async () => {
@@ -78,7 +79,8 @@ it("lays a right-to-left project name out right to left in the project tooltip",
 
   await using _app = await openApp(`/draft/${draftId}`);
 
-  const trigger = page.getByRole("combobox", { name: projectTitle });
+  // The header names the project first.
+  const trigger = page.getByRole("combobox", { name: projectTitle }).last();
   await expect.element(trigger).toBeVisible();
   await trigger.hover();
 
@@ -87,4 +89,52 @@ it("lays a right-to-left project name out right to left in the project tooltip",
     expect(tooltip.element().closest("[data-slot='tooltip-popup']")).not.toBeNull();
   });
   expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+});
+
+const OTHER_PROJECT_ID = ProjectId.make("project-other");
+const extraProjects = [{ id: OTHER_PROJECT_ID, title: "Other project" }];
+
+const headerPicker = () =>
+  page.getByRole("navigation", { name: "Thread breadcrumb" }).getByRole("combobox");
+
+function draftOnScreen(pathname: string) {
+  const draftId = DraftId.make(pathname.replace("/draft/", ""));
+  return { draftId, session: useComposerDraftStore.getState().getDraftSession(draftId) };
+}
+
+it.each([
+  { pick: "another project", keys: "Other", projectId: OTHER_PROJECT_ID },
+  { pick: "its own project", keys: "", projectId: PROJECT_ID },
+])("opens a new thread when a started thread's header picks $pick", async ({ keys, projectId }) => {
+  const thread = threadWithHistory("started", 1);
+  using _environment = installFakeEnvironment([thread], { extraProjects });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+  await headerPicker().click();
+  await expect.element(page.getByRole("option", { name: "Other project" })).toBeVisible();
+  await userEvent.keyboard(`${keys}{Enter}`);
+
+  await vi.waitFor(() => {
+    const { pathname } = app.router.state.location;
+    expect(pathname).toMatch(/^\/draft\//);
+    expect(draftOnScreen(pathname).session?.projectId).toBe(projectId);
+  });
+  await expect.element(page.getByRole("option", { name: "Other project" })).not.toBeInTheDocument();
+});
+
+it("moves a typed draft to the project its header picks and keeps the prompt", async () => {
+  using _environment = installFakeEnvironment([], { extraProjects });
+  const draftId = DraftId.make("draft-header-picker");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+  store.setPrompt(draftId, "Keep this prompt");
+  await using app = await openApp(`/draft/${draftId}`);
+
+  await headerPicker().click();
+  await page.getByRole("option", { name: "Other project" }).click();
+
+  await expect.element(headerPicker()).toHaveAccessibleName("Other project");
+  expect(app.router.state.location.pathname).toBe(`/draft/${draftId}`);
+  expect(draftOnScreen(`/draft/${draftId}`).session?.projectId).toBe(OTHER_PROJECT_ID);
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this prompt");
 });

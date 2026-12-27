@@ -424,7 +424,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     await userEvent.keyboard("{Enter}");
     if (wait === "base")
       await vi.waitFor(() => expect(listRefs).toHaveBeenCalledWith(expect.anything(), other));
-    await userEvent.click(page.getByRole("combobox", { name: "render" }));
+    await userEvent.click(page.getByRole("combobox", { name: "render" }).last());
     await userEvent.click(page.getByRole("option", { name: /docs\s*On / }));
     await vi.waitFor(() => expect(store.getDraftSession(switched)?.environmentId).toBe(other));
     loaded.resolve();
