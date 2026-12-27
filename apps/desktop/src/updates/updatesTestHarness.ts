@@ -306,6 +306,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
             }),
           );
     },
+    realPath: (path) => Effect.succeed(path.replace(/^\/opt\//, "/srv/opt/")),
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
@@ -334,9 +335,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(
       Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {
-        exitCode: () => Effect.succeed(ChildProcessSpawner.ExitCode(options.debOwned ? 0 : 1)),
+        string: () => Effect.succeed(options.debOwned ? "t3code: /opt/T3 Code/t3code\n" : ""),
       }),
     ),
+    // As on a machine where /opt is a symlink: Linux reports the resolved path.
+    Layer.provide(Layer.succeed(HostProcess.ExecutablePath, "/srv/opt/T3 Code/t3code")),
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),

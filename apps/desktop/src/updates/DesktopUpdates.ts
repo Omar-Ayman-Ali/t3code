@@ -22,6 +22,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
@@ -381,17 +382,25 @@ function shouldBroadcastDownloadProgress(
 // Ask dpkg about the running binary before enabling update checks or downloads.
 const dpkgOwnsExecutable = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // --search treats its arguments as patterns, even without a shell.
-  const executable = (yield* HostProcess.ExecutablePath).replace(/[\\*?[]/g, "\\$&");
-  const code = yield* spawner.exitCode(
-    ChildProcess.make("dpkg", ["--search", executable], {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executable = yield* HostProcess.ExecutablePath;
+  // dpkg records the packaged path, but the running path has symlinks such as a moved /opt
+  // resolved. Search by name, then resolve what dpkg recorded. --search takes a pattern.
+  const name = path.basename(executable).replace(/[\\*?[]/g, "\\$&");
+  const matches = yield* spawner.string(
+    ChildProcess.make("dpkg", ["--search", `*/${name}`], {
       stdin: "ignore",
-      stdout: "ignore",
       stderr: "ignore",
       forceKillAfter: "1 second",
     }),
   );
-  return code === 0;
+  // Each line is "package[, package]: path".
+  const recorded = matches.split("\n").map((line) => line.slice(line.indexOf(": ") + 2));
+  const resolved = yield* Effect.forEach(recorded, (file) =>
+    fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file)),
+  );
+  return resolved.includes(executable);
 }).pipe(
   Effect.timeout("2 seconds"),
   Effect.orElseSucceed(() => false),
